@@ -241,3 +241,7 @@ Because PostgreSQL is canonical, migration is deliberately boring:
 6. Run the Crystal and Go servers against the same database only for read-only comparison, not concurrent write production use.
 
 The copied migrations in `db/migrations` preserve schema evolution exactly; do not “clean them up” into a fresh schema unless a separate compatibility migration is written.
+
+## License
+
+GNU General Public License v3.0. See [LICENSE](LICENSE).
