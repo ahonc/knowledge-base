@@ -1,0 +1,5 @@
+/kb-mcp
+/bin/
+/dist/
+*.test
+coverage.out

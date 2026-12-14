@@ -1,0 +1,243 @@
+# kb-mcp-go
+
+Go rewrite of `kb-mcp`: a PostgreSQL-backed Model Context Protocol (MCP) server for a personal, project-aware knowledge base.
+
+PostgreSQL is canonical. Markdown files are a deterministic export for humans and tools that expect files; they are not synchronized back into the database as a second source of truth. A full export writes both chunk-backed documents and the git-derived `changelog/<project>.md` projections.
+
+## Why Go
+
+The original implementation is Crystal. Go keeps the same operational shape — one static binary, stdio or HTTP MCP transport, PostgreSQL storage — while using the official MCP Go SDK and a mainstream deployment/debugging toolchain. Rust is a good fit for a parser-heavy rewrite, but here most complexity is SQL, protocol behavior, and operational integration; Go is the lower-cost port.
+
+## Compatibility contract
+
+The rewrite is intended to be database-compatible with the Crystal `kb-mcp` schema:
+
+- `chunk_id` is the only chunk identity.
+- `content_hash` is globally unique; identical content is one chunk, potentially placed on several pages.
+- Documents and chunks are many-to-many through `chunk_placements`.
+- Project membership belongs to documents, not chunks.
+- Tags and aliases live in PostgreSQL; `tags.json` is only an import seed in the old system.
+- MCP tools return plain text/markdown-shaped content for compatibility with existing agent workflows.
+
+Core compatibility is always on: chunks, documents, placements, tags, topics, projects, search/read/write/update/delete, tickets, and items.
+
+Personal extensions are isolated and can be disabled without changing the database schema: handbook/assets, CV entries, timelog, usage/weekly/triage helpers, changelog helpers, and project merge.
+
+Large non-MCP surfaces from the Crystal app — the web dashboard, questions JSON API, curation CLI, duplicate-scan CLI, markdown importer, and rotating `pg_dump` backup automation — are not part of this MCP server cut. The HTTP server **does** keep the incremental dirty-document markdown export sweeper, because the markdown mirror is part of normal MCP write behavior.
+
+### Optional personal extensions
+
+Crystal compatibility is the default: all 42 tools are registered. For a generic deployment without the author's personal workflows, set `KB_PERSONAL_EXTENSIONS=false` or `personal_extensions: false` in YAML. The server then exposes the 30 core tools and hides:
+
+- handbook: `kb_keywords`, `kb_assets`, `kb_asset`
+- project maintenance: `kb_project_merge`
+- CV: `kb_cv`
+- time tracking: `kb_timelog`, `kb_timelog_report`
+- analytics/review: `kb_usage`, `kb_weekly`, `kb_triage`
+- changelog: `kb_changelog`, `kb_changelog_scan`
+
+This is a registration filter, not a schema migration: the tables remain compatible and the tools can be re-enabled at any time.
+
+### Intentional compatibility fixes
+
+Live Crystal/Go comparisons covered the tool schemas, representative read outputs, validation errors, zero-value arguments, malformed dates, and a parallel write transcript. These differences are deliberate bug or security fixes rather than accidents:
+
+- `kb_keywords` preserves comma-separated multiword aliases. Crystal accidentally split aliases on whitespace, even though the production handbook depends on phrases such as `500 metrów`.
+- Ticket search results preview the ticket body. Crystal could preview an unrelated chunk because ticket and chunk numeric ids share the same headline lookup shape.
+- `kb_asset` rejects `../` traversal outside `KB_PATH` before touching the filesystem. Crystal reported such paths as ordinary missing assets.
+- Typed writes reject path separators in project/topic/doc path segments, and the exporter refuses any database row whose path escapes the export root. Crystal could render such a row outside `KB_PATH` during a dirty-document sweep.
+
+## Requirements
+
+- Go 1.27.1+ (pinned in `.mise.toml`; run commands through `mise exec --`)
+- PostgreSQL 15+
+- An existing `kb_mcp` database, or a fresh database initialized with `kb-mcp migrate`
+
+## Setup
+
+```bash
+mise install
+mise exec -- go build ./cmd/kb-mcp
+```
+
+Initialize or update the schema:
+
+```bash
+DATABASE_URL=postgres://$USER@localhost:5432/kb_mcp \
+  mise exec -- go run ./cmd/kb-mcp migrate
+```
+
+Run over stdio:
+
+```bash
+DATABASE_URL=postgres://$USER@localhost:5432/kb_mcp \
+KB_PATH=$HOME/projects/claude \
+  ./kb-mcp
+```
+
+Run the HTTP MCP endpoint:
+
+```bash
+DATABASE_URL=postgres://$USER@localhost:5432/kb_mcp \
+KB_PATH=$HOME/projects/claude \
+  ./kb-mcp --http 2137
+```
+
+The endpoint is `POST/GET/DELETE http://localhost:2137/mcp`.
+
+Health endpoints in HTTP mode:
+
+- `GET /health/live` — process is serving HTTP
+- `GET /health/ready` — PostgreSQL schema and connectivity check
+
+## Configuration
+
+Precedence: command line > environment > YAML config > defaults.
+
+Environment variables:
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `DATABASE_URL` | PostgreSQL connection URL | `postgres://$USER@localhost:5432/kb_mcp` |
+| `KB_PATH` | markdown export root | `~/projects/claude` |
+| `KB_MCP_CONFIG` | explicit YAML config path | unset |
+| `KB_PERSONAL_EXTENSIONS` | register personal extension tools (`true`/`false`) | `true` |
+
+YAML config lookup order:
+
+1. `$KB_MCP_CONFIG`
+2. `$KB_PATH/.kb-mcp.yaml`
+3. `~/.config/kb-mcp/config.yaml`
+
+Example:
+
+```yaml
+database_url: postgres://olek@localhost:5432/kb_mcp
+kb_root: /Users/olek/projects/claude
+http_port: 2137
+log_level: info
+personal_extensions: true
+```
+
+## Integrating with the LLM ecosystem
+
+### OMP / Paseo-style MCP config
+
+The existing user ecosystem uses the HTTP transport. Edit `~/.omp/agent/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "kb-mcp": {
+      "type": "http",
+      "url": "http://localhost:2137/mcp"
+    }
+  }
+}
+```
+
+Start the server before launching agents, or install it as a launchd service as shown below.
+
+### Claude Code / Claude Desktop stdio config
+
+For clients that launch a subprocess directly:
+
+```json
+{
+  "mcpServers": {
+    "kb-mcp": {
+      "command": "/Users/olek/projects/llm/knowledge/knowledge-base.go/kb-mcp",
+      "env": {
+        "DATABASE_URL": "postgres://olek@localhost:5432/kb_mcp",
+        "KB_PATH": "/Users/olek/projects/claude"
+      }
+    }
+  }
+}
+```
+
+Use the absolute binary path. Do not put secrets in shared project settings; user-local settings are the right place for machine-specific paths and database URLs.
+
+### Generic MCP client
+
+- stdio: execute `kb-mcp` with no arguments.
+- streamable HTTP: connect to `http://localhost:2137/mcp`.
+- server name: `kb-mcp`.
+- capabilities: tools.
+
+### launchd on macOS
+
+Create `~/Library/LaunchAgents/org.homeio.kb-mcp.plist` (adjust paths/user):
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>org.homeio.kb-mcp</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/olek/projects/llm/knowledge/knowledge-base.go/kb-mcp</string>
+    <string>--http</string>
+    <string>2137</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>KB_PATH</key><string>/Users/olek/projects/claude</string>
+    <key>DATABASE_URL</key><string>postgres://olek@localhost:5432/kb_mcp</string>
+  </dict>
+  <key>WorkingDirectory</key>
+  <string>/Users/olek/projects/llm/knowledge/knowledge-base.go</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardOutPath</key><string>/Users/olek/Library/Logs/kb-mcp.out.log</string>
+  <key>StandardErrorPath</key><string>/Users/olek/Library/Logs/kb-mcp.err.log</string>
+</dict>
+</plist>
+```
+
+Then:
+
+```bash
+launchctl unload ~/Library/LaunchAgents/org.homeio.kb-mcp.plist 2>/dev/null || true
+launchctl load ~/Library/LaunchAgents/org.homeio.kb-mcp.plist
+curl -fsS http://localhost:2137/health/ready
+```
+
+## MCP tool conventions
+
+The write surface is intentionally typed. There is no arbitrary markdown write tool.
+
+- `kb_finding` → `findings/<topic>.md`
+- `kb_lesson` → `lessons/<topic>.md`; multiple topics place the same chunk on multiple files
+- `kb_about` → `about/<project>.md`, one chunk updated in place
+- `kb_handoff` → `sessions/<project>-<date>.md`
+- `kb_plan` → `plans/<project>.md`
+- `kb_doc` → `docs/<project>/<file>.md`
+- `kb_cv` → `cv/DEMO.md` or `cv/TECHNOLOGIES.md`
+
+Every content write requires a summary of at most 180 characters. Findings require a nonempty `**Source:**` citation. Lessons require `**Why:**` and `**How to apply:**`. Plan bodies reject checkbox lines; use item/ticket tools for tasks.
+
+## Development
+
+```bash
+mise exec -- go test ./...
+mise exec -- go vet ./...
+mise exec -- go build ./cmd/kb-mcp
+```
+
+Database-backed tests must use temporary `kb_mcp_test_*` databases. Do not test writes against the production knowledge base.
+
+## Migration from Crystal kb-mcp
+
+Because PostgreSQL is canonical, migration is deliberately boring:
+
+1. Keep the existing `kb_mcp` database.
+2. Build the Go binary.
+3. Run `kb-mcp migrate`; already-applied migrations are skipped.
+4. Start the Go server on the same port.
+5. Point existing clients at the same stdio command or HTTP URL.
+6. Run the Crystal and Go servers against the same database only for read-only comparison, not concurrent write production use.
+
+The copied migrations in `db/migrations` preserve schema evolution exactly; do not “clean them up” into a fresh schema unless a separate compatibility migration is written.
