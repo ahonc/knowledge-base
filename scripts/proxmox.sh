@@ -7,6 +7,8 @@ for tool in pct pvesh pveam pvesm git; do command -v "$tool" >/dev/null; done
 : "${CTID:=$(pvesh get /cluster/nextid)}"
 : "${STORAGE:=local-lvm}" "${TEMPLATE_STORAGE:=local}" "${BRIDGE:=vmbr0}"
 : "${CT_HOSTNAME:=kb.local}"
+# Avahi appends .local to the first label, even for a custom Proxmox FQDN.
+mdns_label=${CT_HOSTNAME%%.*}
 # Budget for the Go build and a small personal database.
 : "${CORES:=2}" "${RAM_MB:=4096}" "${DISK_GB:=24}"
 [[ $CTID =~ ^[1-9][0-9]+$ ]] || { echo "Invalid CTID" >&2; exit 1; }
@@ -61,7 +63,15 @@ export DEBIAN_FRONTEND=noninteractive
 # Allow a minute for DHCP and DNS after first boot.
 timeout 60 bash -c 'until getent hosts deb.debian.org >/dev/null; do sleep 2; done'
 apt-get update
-apt-get install -y ca-certificates curl git openssh-client postgresql-17 xz-utils
+apt-get install -y avahi-daemon ca-certificates curl git openssh-client postgresql-17 xz-utils
+# Use the short label regardless of how the guest hostname was initialized.
+MDNS_LABEL="$3" perl -i -pe '
+    next if s/^\[server\]$/[server]\nhost-name=$ENV{MDNS_LABEL}/;
+    $_ = "" if /^#?host-name=/;
+' /etc/avahi/avahi-daemon.conf
+systemctl enable avahi-daemon.service
+systemctl restart avahi-daemon.service
+systemctl is-active --quiet avahi-daemon.service
 systemctl enable --now postgresql
 useradd --user-group --system --create-home --home-dir /var/lib/knowledge-base --shell /usr/sbin/nologin kb
 install -d -o kb -g kb /var/lib/knowledge-base/markdown
@@ -85,8 +95,9 @@ systemctl daemon-reload
 systemctl enable kb-mcp.service
 /usr/local/bin/kb-update --local
 GUEST
-)" bash "$branch" "$origin"
+)" bash "$branch" "$origin" "$mdns_label"
 echo "CT $CTID ready. MCP listens on all interfaces (0.0.0.0:2137)."
-echo "MCP endpoint: http://$CT_HOSTNAME:2137/mcp (use the guest IP if the hostname does not resolve)"
+echo "MCP endpoint via mDNS: http://$mdns_label.local:2137/mcp"
+echo "Test from a client on the same LAN: curl -fsS http://$mdns_label.local:2137/health/ready"
 echo "MCP has no authentication. Restrict TCP 2137 to trusted clients."
 echo "Update with: pct exec $CTID -- /usr/local/bin/kb-update"

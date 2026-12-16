@@ -93,7 +93,9 @@ This installation runs PostgreSQL 17 and a Go binary under systemd in an
 unprivileged Debian 13 LXC without Docker. The helper enables `nesting=1`
 to avoid systemd credential failures that can leave the console blank.
 The hostname defaults to `kb.local`. Override it with `CT_HOSTNAME`.
-The helper does not register a DNS record.
+Avahi advertises the first hostname label under `.local` via mDNS.
+For example, both `CT_HOSTNAME=kb` and `CT_HOSTNAME=kb.local` advertise
+`kb.local`. Use a unique name on the LAN. No Pi-hole record is needed.
 
 The installer sets an empty root password inside the new guest. Restrict console
 access to trusted administrators since anyone with access may be able to log in
@@ -149,8 +151,10 @@ unit or updater separately.
 
 New LXC installations listen on `0.0.0.0:2137` by default. Restrict TCP 2137
 to trusted clients before deployment. MCP has no built-in authentication or TLS.
-Connect to `http://<guest-ip>:2137/mcp` or `http://kb.local:2137/mcp` if
-the hostname resolves to the guest.
+Connect to `http://kb.local:2137/mcp` from an mDNS client on the same LAN.
+Test with `curl -fsS http://kb.local:2137/health/ready` from that client.
+If only the guest IP works, check multicast UDP 5353 and inspect
+`journalctl -u avahi-daemon -b` in the guest for name conflicts.
 
 To limit access to the guest, set `KB_HTTP_HOST=127.0.0.1` in
 `/etc/default/kb-mcp` and run `systemctl restart kb-mcp`. On older installations,
