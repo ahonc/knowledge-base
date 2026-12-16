@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 for tool in pct pvesh pveam pvesm git; do command -v "$tool" >/dev/null; done
 : "${CTID:=$(pvesh get /cluster/nextid)}"
 : "${STORAGE:=local-lvm}" "${TEMPLATE_STORAGE:=local}" "${BRIDGE:=vmbr0}"
+: "${CT_HOSTNAME:=kb.local}"
 # Budget for the Go build and a small personal database.
 : "${CORES:=2}" "${RAM_MB:=4096}" "${DISK_GB:=24}"
 [[ $CTID =~ ^[1-9][0-9]+$ ]] || { echo "Invalid CTID" >&2; exit 1; }
@@ -40,7 +41,8 @@ if [[ ! -f $(pvesm path "$volume") ]]; then
 fi
 
 echo "Creating Knowledge Base CT $CTID"
-pct create "$CTID" "$volume" --hostname knowledge-base --unprivileged 1 \
+# Debian 13 systemd can fail at the CREDENTIALS step for getty without nesting.
+pct create "$CTID" "$volume" --hostname "$CT_HOSTNAME" --unprivileged 1 --features nesting=1 \
     --onboot 1 --cores "$CORES" --memory "$RAM_MB" \
     --rootfs "$STORAGE:$DISK_GB" --net0 "name=eth0,bridge=$BRIDGE,ip=dhcp"
 trap 'echo "Setup failed. CT $CTID retained for inspection (pct enter $CTID)." >&2' ERR

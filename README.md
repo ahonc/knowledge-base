@@ -90,7 +90,12 @@ Git scans need a separately mounted checkout visible inside the container.
 ## Native Proxmox VE LXC
 
 This installation runs PostgreSQL 17 and a Go binary under systemd in an
-unprivileged Debian 13 LXC. Docker and nesting are unnecessary. On an amd64
+unprivileged Debian 13 LXC without Docker. The helper enables `nesting=1`
+to avoid systemd credential failures that can leave the console blank.
+The hostname defaults to `kb.local`. Override it with `CT_HOSTNAME`.
+The helper does not register a DNS record.
+
+On an amd64
 Proxmox VE host, use a full Git clone on a trusted branch and run as root.
 
 ```bash
