@@ -95,6 +95,11 @@ to avoid systemd credential failures that can leave the console blank.
 The hostname defaults to `kb.local`. Override it with `CT_HOSTNAME`.
 The helper does not register a DNS record.
 
+The installer sets an empty root password inside the new guest. Restrict console
+access to trusted administrators since anyone with access may be able to log in
+as root. Check with `pct exec <CTID> -- passwd -S root` and look for `NP` in
+the second field. The installer leaves PAM and SSH policies unchanged.
+
 On an amd64
 Proxmox VE host, use a full Git clone on a trusted branch and run as root.
 

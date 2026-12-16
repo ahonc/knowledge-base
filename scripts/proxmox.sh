@@ -48,6 +48,12 @@ pct create "$CTID" "$volume" --hostname "$CT_HOSTNAME" --unprivileged 1 --featur
 trap 'echo "Setup failed. CT $CTID retained for inspection (pct enter $CTID)." >&2' ERR
 pct start "$CTID"
 guest() { pct exec "$CTID" -- "$@"; }
+# NP means an empty password. Console access must be restricted to trusted users.
+guest passwd -d root
+if ! guest passwd -S root | awk '$1 == "root" && $2 == "NP" { empty=1 } END { exit !empty }'; then
+    echo "Could not verify an empty root password in CT $CTID" >&2
+    exit 1
+fi
 pct push "$CTID" "$bundle" /tmp/kb.bundle
 guest bash -c "$(cat <<'GUEST'
 set -eu
