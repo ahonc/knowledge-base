@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -249,7 +250,7 @@ func serveHTTP(ctx context.Context, server *mcp.Server, repo *kb.Repo, port int)
 	})
 
 	httpServer := &http.Server{
-		Addr:              fmt.Sprintf(":%d", port),
+		Addr:              net.JoinHostPort(os.Getenv("KB_HTTP_HOST"), strconv.Itoa(port)),
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}

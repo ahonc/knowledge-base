@@ -1,0 +1,24 @@
+[Unit]
+Description=Knowledge Base MCP
+After=postgresql@17-main.service
+Wants=postgresql@17-main.service
+
+[Service]
+User=kb
+WorkingDirectory=/var/lib/knowledge-base
+# Debian peer authentication matches the OS user to the database owner.
+Environment=DATABASE_URL=postgres://kb@/kb_mcp?host=/var/run/postgresql
+Environment=KB_PATH=/var/lib/knowledge-base/markdown
+Environment=KB_HTTP_HOST=127.0.0.1
+EnvironmentFile=-/etc/default/kb-mcp
+ExecStartPre=/usr/local/bin/kb-mcp migrate
+ExecStart=/usr/local/bin/kb-mcp --http 2137
+Restart=on-failure
+# Allow PostgreSQL to finish recovering after a reboot.
+RestartSec=5s
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

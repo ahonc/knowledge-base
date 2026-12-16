@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Run as root inside the native Knowledge Base LXC.
+set -euo pipefail
+cd /opt/knowledge-base
+exec 9>/run/kb-update.lock
+flock -n 9 || { echo "Update already running" >&2; exit 1; }
+build_as_user() { runuser -u kbbuild -- "$@"; }
+case ${1:-} in
+    '') build_as_user git pull --ff-only ;;
+    --local) ;; # Initial deployment from the host's Git bundle.
+    *) echo "Usage: kb-update [--local]" >&2; exit 1 ;;
+esac
+
+build_as_user bash -ec '
+    export PATH="$HOME/.local/bin:$PATH"
+    mise trust
+    mise install
+    mise exec -- go build -trimpath -o kb-mcp ./cmd/kb-mcp
+'
+# Replace the executable atomically only after the build succeeds.
+install -m 0755 kb-mcp /usr/local/bin/kb-mcp.new
+mv -f /usr/local/bin/kb-mcp.new /usr/local/bin/kb-mcp
+systemctl restart kb-mcp.service
+# Allow 30 seconds for the HTTP listener after systemd completes migrations.
+curl --fail --silent --show-error --retry-connrefused --retry 30 --retry-delay 1 \
+    --max-time 5 http://127.0.0.1:2137/health/ready

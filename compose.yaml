@@ -1,0 +1,47 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: kb_mcp
+      POSTGRES_USER: kb
+      POSTGRES_PASSWORD: ${KB_DB_PASSWORD:?Set KB_DB_PASSWORD before starting Compose}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      # TCP skips the temporary socket-only server used during initialization.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "kb", "-d", "kb_mcp"]
+      # Allow a minute for a fresh database on slower storage.
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  kb:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://kb@db:5432/kb_mcp?sslmode=disable
+      # pgx reads this separately so passwords need no URL escaping.
+      PGPASSWORD: ${KB_DB_PASSWORD:?Set KB_DB_PASSWORD before starting Compose}
+      KB_PATH: /export
+      KB_PERSONAL_EXTENSIONS: ${KB_PERSONAL_EXTENSIONS:-true}
+    # Recheck migrations on every start, including after a Docker daemon restart.
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["kb-mcp migrate && exec kb-mcp --http 2137"]
+    ports:
+      - "${KB_BIND_IP:-127.0.0.1}:${KB_PORT:-2137}:2137"
+    volumes:
+      - markdown:/export
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2137/health/ready"]
+      # Give schema migrations two minutes before reporting unhealthy.
+      interval: 5s
+      timeout: 4s
+      retries: 24
+
+volumes:
+  postgres:
+  markdown:

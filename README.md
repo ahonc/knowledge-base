@@ -53,6 +53,98 @@ Live Crystal/Go comparisons covered the tool schemas, representative read output
 - PostgreSQL 15+
 - An existing `kb_mcp` database, or a fresh database initialized with `kb-mcp migrate`
 
+## Docker Compose
+
+Run from the repository root with Docker Engine, Compose v2 with `--wait`,
+and OpenSSL. The build installs the Go version from `.mise.toml` via mise.
+
+```bash
+# First installation only. Keep this file with your private deployment settings.
+( set -eC; umask 077; password=$(openssl rand -hex 32); printf 'KB_DB_PASSWORD=%s\n' "$password" > kb-compose.conf )
+docker compose --env-file kb-compose.conf up -d --build --wait
+curl -fsS http://127.0.0.1:2137/health/ready
+```
+
+Connect to `http://127.0.0.1:2137/mcp`. Compose keeps PostgreSQL private.
+The `postgres` volume holds the canonical data and the `markdown` volume
+holds the export at `/export`. Back up PostgreSQL before updates.
+Keep the password file. Changing it alone will prevent access to an existing
+database. Avoid `down -v` unless you intend to delete both volumes.
+
+Update the application from the tracked branch without replacing the password file.
+
+```bash
+git pull --ff-only
+docker compose --env-file kb-compose.conf up -d --build --wait kb
+```
+
+For LAN access set `KB_BIND_IP` to the host's LAN IP in `kb-compose.conf`
+and repeat the Compose command. Set `KB_PORT` to change the published port.
+Restrict access to trusted clients first. MCP has no built-in authentication or TLS.
+
+The server applies pending migrations at startup. Inspect failures with
+`docker compose --env-file kb-compose.conf logs --tail=100 kb db`.
+Set `KB_PERSONAL_EXTENSIONS=false` in `kb-compose.conf` for core tools only.
+Git scans need a separately mounted checkout visible inside the container.
+
+## Native Proxmox VE LXC
+
+This installation runs PostgreSQL 17 and a Go binary under systemd in an
+unprivileged Debian 13 LXC. Docker and nesting are unnecessary. On an amd64
+Proxmox VE host, use a full Git clone on a trusted branch and run as root.
+
+```bash
+./scripts/proxmox.sh
+# Example with an explicit free ID and storage settings
+# CTID=220 STORAGE=local-lvm TEMPLATE_STORAGE=local BRIDGE=vmbr0 ./scripts/proxmox.sh
+```
+
+Each run creates a new guest. Defaults are the next free ID, the storage and
+bridge above, DHCP and autostart. Override `CORES=2`, `RAM_MB=4096` and
+`DISK_GB=24` as needed. Allow outbound internet access for package downloads.
+Failed guests remain available for inspection. This installer does not convert
+an existing Docker deployment or import its data.
+
+The installer transfers the current committed branch and its history via Git
+bundle. It excludes uncommitted changes and host SSH keys. Inside the guest,
+`kbbuild` owns the clone in `/opt/knowledge-base` and builds with mise.
+The service runs as `kb` using PostgreSQL peer authentication over a Unix socket.
+PostgreSQL holds the canonical data in `kb_mcp`. The Markdown export lives in
+`/var/lib/knowledge-base/markdown`.
+
+### Updates
+
+The guest needs read access to the Git remote for updates. GitHub SSH
+remotes default to HTTPS. For private repositories, set
+`KB_REPO_URL=git@github.com:OWNER/REPO.git` when running the installer
+and configure a separate read-only deploy key and verified host key for
+`kbbuild` inside the guest before the first update.
+
+Back up PostgreSQL before updating. Replace 220 with the actual container ID.
+
+```bash
+pct exec 220 -- runuser -u postgres -- pg_dump -Fc kb_mcp > "kb-$(date +%Y%m%d-%H%M%S).dump"
+pct exec 220 -- /usr/local/bin/kb-update
+pct exec 220 -- journalctl -u kb-mcp -n 50 --no-pager
+```
+
+Inside the guest, run `kb-update` as root. It pulls with `--ff-only`, builds
+before replacing the binary, restarts the service and checks readiness.
+Systemd applies pending migrations before each start. A failed migration
+can leave the service offline. There is no automatic database rollback.
+The updater handles application code only. Review changes to the installed
+unit or updater separately.
+
+### Access
+
+The default endpoint is `http://127.0.0.1:2137/mcp` inside the guest.
+For LAN access restrict TCP 2137 at the firewall to trusted clients first.
+MCP has no built-in authentication or TLS. Add `KB_HTTP_HOST=0.0.0.0`
+to `/etc/default/kb-mcp` inside the guest and run `systemctl restart kb-mcp`.
+Clients can then use `http://<guest-ip>:2137/mcp`. The updater checks
+loopback, so keep that interface reachable. The same file accepts
+`KB_PERSONAL_EXTENSIONS=false` for core tools only.
+
 ## Setup
 
 ```bash
@@ -99,6 +191,7 @@ Environment variables:
 | Variable | Purpose | Default |
 | --- | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection URL | `postgres://$USER@localhost:5432/kb_mcp` |
+| `KB_HTTP_HOST` | HTTP listen address | all interfaces (native LXC sets loopback) |
 | `KB_PATH` | markdown export root | `~/projects/claude` |
 | `KB_MCP_CONFIG` | explicit YAML config path | unset |
 | `KB_PERSONAL_EXTENSIONS` | register personal extension tools (`true`/`false`) | `true` |
