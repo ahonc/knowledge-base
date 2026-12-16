@@ -75,6 +75,12 @@ systemctl is-active --quiet avahi-daemon.service
 systemctl enable --now postgresql
 useradd --user-group --system --create-home --home-dir /var/lib/knowledge-base --shell /usr/sbin/nologin kb
 install -d -o kb -g kb /var/lib/knowledge-base/markdown
+# Keep secrets outside the export tree and the Git checkout.
+install -d -m 0750 -g kb /etc/kb-mcp
+if [[ ! -e /etc/kb-mcp/config.yaml ]]; then
+    install -m 0640 -g kb /dev/null /etc/kb-mcp/config.yaml
+    printf '%s\n' 'mcp_token: ""' > /etc/kb-mcp/config.yaml
+fi
 runuser -u postgres -- createuser kb
 runuser -u postgres -- createdb --owner=kb kb_mcp
 
@@ -99,5 +105,5 @@ GUEST
 echo "CT $CTID ready. MCP listens on all interfaces (0.0.0.0:2137)."
 echo "MCP endpoint via mDNS: http://$mdns_label.local:2137/mcp"
 echo "Test from a client on the same LAN: curl -fsS http://$mdns_label.local:2137/health/ready"
-echo "MCP has no authentication. Restrict TCP 2137 to trusted clients."
+echo "WARNING: /mcp is open by default. Set mcp_token in /etc/kb-mcp/config.yaml and restart kb-mcp."
 echo "Update with: pct exec $CTID -- /usr/local/bin/kb-update"

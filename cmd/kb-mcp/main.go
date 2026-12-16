@@ -51,7 +51,7 @@ func main() {
 }
 
 func run(args []string) error {
-	cfg, _ := config.Load()
+	cfg, _, configErr := config.LoadChecked()
 	configureLogging(cfg)
 	mode := cfg.EffectiveTransport()
 	httpPort := cfg.EffectiveHTTPPort()
@@ -99,6 +99,10 @@ func run(args []string) error {
 		return runExport(ctx, cfg.EffectiveDatabaseURL(), cfg.EffectiveKBRoot(), exportDir)
 	}
 
+	if mode == "http" && configErr != nil {
+		return configErr
+	}
+
 	repo, err := kb.Open(ctx, cfg.EffectiveDatabaseURL())
 	if err != nil {
 		return err
@@ -113,7 +117,7 @@ func run(args []string) error {
 
 	if mode == "http" {
 		startExportSweeper(ctx, repo, cfg.EffectiveKBRoot())
-		return serveHTTP(ctx, server, repo, httpPort)
+		return serveHTTP(ctx, server, repo, httpPort, cfg.EffectiveMCPToken())
 	}
 	if mode != "stdio" {
 		return fmt.Errorf("unknown transport %q", mode)
@@ -225,7 +229,7 @@ func startExportSweeper(ctx context.Context, repo *kb.Repo, kbRoot string) {
 	}()
 }
 
-func serveHTTP(ctx context.Context, server *mcp.Server, repo *kb.Repo, port int) error {
+func serveHTTP(ctx context.Context, server *mcp.Server, repo *kb.Repo, port int, token string) error {
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return server
 	}, &mcp.StreamableHTTPOptions{
@@ -234,20 +238,10 @@ func serveHTTP(ctx context.Context, server *mcp.Server, repo *kb.Repo, port int)
 		SessionTimeout: 30 * time.Minute,
 	})
 
-	mux := http.NewServeMux()
-	mux.Handle("/mcp", mcpHandler)
-	mux.HandleFunc("/health/live", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok\n"))
-	})
-	mux.HandleFunc("/health/ready", func(w http.ResponseWriter, r *http.Request) {
-		if err := repo.Ready(r.Context()); err != nil {
-			http.Error(w, "not ready: "+err.Error()+"\n", http.StatusServiceUnavailable)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ready\n"))
-	})
+	mux, err := httpRoutes(mcpHandler, repo.Ready, token)
+	if err != nil {
+		return err
+	}
 
 	httpServer := &http.Server{
 		Addr:              net.JoinHostPort(os.Getenv("KB_HTTP_HOST"), strconv.Itoa(port)),

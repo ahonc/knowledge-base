@@ -4,3 +4,6 @@
 *.test
 coverage.out
 /kb-compose.conf
+/kb-config/
+.env*
+.kb-mcp.yaml

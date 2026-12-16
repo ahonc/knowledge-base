@@ -10,7 +10,9 @@ WorkingDirectory=/var/lib/knowledge-base
 Environment=DATABASE_URL=postgres://kb@/kb_mcp?host=/var/run/postgresql
 Environment=KB_PATH=/var/lib/knowledge-base/markdown
 Environment=KB_HTTP_HOST=0.0.0.0
+Environment=KB_MCP_CONFIG=/etc/kb-mcp/config.yaml
 EnvironmentFile=-/etc/default/kb-mcp
+EnvironmentFile=-/etc/kb-mcp/.env
 ExecStartPre=/usr/local/bin/kb-mcp migrate
 ExecStart=/usr/local/bin/kb-mcp --http 2137
 Restart=on-failure

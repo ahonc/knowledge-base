@@ -39,6 +39,9 @@ type Config struct {
 	// HTTP port when transport is http. Default: 2137.
 	HTTPPort int `yaml:"http_port"`
 
+	// Shared Bearer credential for HTTP /mcp only.
+	MCPToken string `yaml:"mcp_token"`
+
 	// Postgres connection URL. Env override: DATABASE_URL.
 	// Default: postgres://<user>@localhost:5432/kb_mcp.
 	DatabaseURL string `yaml:"database_url"`
@@ -89,20 +92,42 @@ func LookupPaths() []string {
 // warns on stderr and the search continues. The returned string is the file
 // the config came from, empty when defaults are in use.
 func Load() (*Config, string) {
+	cfg, path, _ := LoadChecked()
+	return cfg, path
+}
+
+// LoadChecked preserves fallback for CLI commands but reports skipped files
+// so HTTP cannot accidentally start without authentication after a config error.
+func LoadChecked() (*Config, string, error) {
+	var skipped error
 	for _, path := range LookupPaths() {
 		content, err := os.ReadFile(path)
 		if err != nil {
+			if skipped == nil && (!os.IsNotExist(err) || path == os.Getenv("KB_MCP_CONFIG")) {
+				skipped = fmt.Errorf("cannot read config: %w", err)
+			}
 			continue
 		}
 		cfg := &Config{}
 		if err := yaml.Unmarshal(content, cfg); err != nil {
-			fmt.Fprintf(os.Stderr, "[kb-mcp] Warning: failed to parse config at %s: %v\n", path, err)
+			// YAML errors may quote a secret from the input.
+			if skipped == nil {
+				skipped = fmt.Errorf("invalid YAML configuration at %s", path)
+			}
+			fmt.Fprintf(os.Stderr, "[kb-mcp] Warning: failed to parse config at %s\n", path)
 			continue
 		}
 		fmt.Fprintf(os.Stderr, "[kb-mcp] Loaded config from %s\n", path)
-		return cfg, path
+		return cfg, path, skipped
 	}
-	return &Config{}, ""
+	return &Config{}, "", skipped
+}
+
+func (c *Config) EffectiveMCPToken() string {
+	if token := os.Getenv("KB_MCP_TOKEN"); token != "" {
+		return token
+	}
+	return c.MCPToken
 }
 
 // EffectiveDatabaseURL resolves DATABASE_URL env > config > default. The

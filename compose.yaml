@@ -27,6 +27,7 @@ services:
       # pgx reads this separately so passwords need no URL escaping.
       PGPASSWORD: ${KB_DB_PASSWORD:?Set KB_DB_PASSWORD before starting Compose}
       KB_PATH: /export
+      KB_MCP_TOKEN: "${KB_MCP_TOKEN:-}"
       KB_PERSONAL_EXTENSIONS: ${KB_PERSONAL_EXTENSIONS:-true}
     # Recheck migrations on every start, including after a Docker daemon restart.
     entrypoint: ["/bin/sh", "-ec"]
@@ -35,6 +36,7 @@ services:
       - "${KB_BIND_IP:-127.0.0.1}:${KB_PORT:-2137}:2137"
     volumes:
       - markdown:/export
+      - ./kb-config:/home/kb/.config/kb-mcp:ro
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:2137/health/ready"]
       # Give schema migrations two minutes before reporting unhealthy.

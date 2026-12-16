@@ -80,7 +80,7 @@ docker compose --env-file kb-compose.conf up -d --build --wait kb
 
 For LAN access set `KB_BIND_IP` to the host's LAN IP in `kb-compose.conf`
 and repeat the Compose command. Set `KB_PORT` to change the published port.
-Restrict access to trusted clients first. MCP has no built-in authentication or TLS.
+Restrict access to trusted clients first. Set a Bearer token and use TLS for network access.
 
 The server applies pending migrations at startup. Inspect failures with
 `docker compose --env-file kb-compose.conf logs --tail=100 kb db`.
@@ -150,7 +150,7 @@ unit or updater separately.
 ### Access
 
 New LXC installations listen on `0.0.0.0:2137` by default. Restrict TCP 2137
-to trusted clients before deployment. MCP has no built-in authentication or TLS.
+to trusted clients before deployment. Set a Bearer token and use TLS for network access.
 Connect to `http://kb.local:2137/mcp` from an mDNS client on the same LAN.
 Test with `curl -fsS http://kb.local:2137/health/ready` from that client.
 If only the guest IP works, check multicast UDP 5353 and inspect
@@ -199,6 +199,43 @@ Health endpoints in HTTP mode:
 - `GET /health/live` — process is serving HTTP
 - `GET /health/ready` — PostgreSQL schema and connectivity check
 
+## HTTP Bearer authentication
+
+Set `mcp_token` in the active YAML file to a unique random value, for example
+one generated with `openssl rand -hex 32`. Store the value without the
+`Bearer` prefix. Treat this as a shared secret granting access to all MCP tools.
+Configure clients to send `Authorization: Bearer <token>` on every request.
+The HTTP listener serves plaintext. Use a TLS reverse proxy for network access
+and restrict direct access to the backend port.
+
+- New Proxmox guests use `/etc/kb-mcp/config.yaml`. Edit the file as root,
+  then run `systemctl restart kb-mcp`. The unit also accepts `KB_MCP_TOKEN`
+  from an optional root-only `/etc/kb-mcp/.env`.
+- On existing guests, update the binary with `kb-update`. Create
+  `/etc/kb-mcp/config.yaml` owned by `root:kb` with mode `0640` and set
+  `KB_MCP_CONFIG=/etc/kb-mcp/config.yaml` in `/etc/default/kb-mcp`.
+  Restart the service. The updater does not replace the installed unit.
+- Compose mounts `./kb-config/` read-only. Put `config.yaml` there and
+  ensure the container user can read it. Restart with
+  `docker compose --env-file kb-compose.conf restart kb`. Alternatively add
+  `KB_MCP_TOKEN` to `kb-compose.conf` or pass a separate file with
+  `docker compose --env-file kb-compose.conf --env-file .env up -d --build --wait kb`.
+  Repeat both flags on subsequent deployments when using a separate file.
+
+A nonempty `KB_MCP_TOKEN` overrides YAML. If both values are empty or absent,
+HTTP starts with a warning and anyone who can reach `/mcp` can use it.
+A malformed token, invalid YAML or missing explicitly selected config stops
+HTTP startup. Keep credentials outside the Markdown export. The stdio
+transport is unchanged.
+
+With authentication enabled, an unauthenticated request to `/mcp` returns
+`401` with a Bearer challenge. Both health endpoints remain public.
+
+```bash
+curl -i http://127.0.0.1:2137/mcp
+curl -fsS http://127.0.0.1:2137/health/ready
+```
+
 ## Configuration
 
 Precedence: command line > environment > YAML config > defaults.
@@ -208,6 +245,7 @@ Environment variables:
 | Variable | Purpose | Default |
 | --- | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection URL | `postgres://$USER@localhost:5432/kb_mcp` |
+| `KB_MCP_TOKEN` | Bearer token for HTTP /mcp | unset |
 | `KB_HTTP_HOST` | HTTP listen address | all interfaces |
 | `KB_PATH` | markdown export root | `~/projects/claude` |
 | `KB_MCP_CONFIG` | explicit YAML config path | unset |
@@ -225,6 +263,7 @@ Example:
 database_url: postgres://olek@localhost:5432/kb_mcp
 kb_root: /Users/olek/projects/claude
 http_port: 2137
+mcp_token: "" # Empty allows unauthenticated access.
 log_level: info
 personal_extensions: true
 ```

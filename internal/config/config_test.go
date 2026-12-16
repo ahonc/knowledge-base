@@ -155,3 +155,39 @@ func TestLoadDefaultsWhenNothingExists(t *testing.T) {
 		t.Fatal("nil config")
 	}
 }
+
+func TestMCPTokenConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	t.Setenv("KB_MCP_CONFIG", path)
+	t.Setenv("KB_MCP_TOKEN", "")
+	t.Setenv("KB_PATH", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if _, _, err := LoadChecked(); err == nil {
+		t.Fatal("missing explicit config not reported")
+	}
+	for _, body := range []string{"mcp_token: [", "mcp_token: \"\"", "mcp_token: yaml-token"} {
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, _, err := LoadChecked()
+		switch body {
+		case "mcp_token: [":
+			if err == nil {
+				t.Error("malformed file not reported")
+			}
+		case "mcp_token: \"\"":
+			if err != nil || cfg.EffectiveMCPToken() != "" {
+				t.Error("expected open access")
+			}
+		default:
+			if err != nil || cfg.EffectiveMCPToken() != "yaml-token" {
+				t.Error("expected YAML token")
+			}
+			t.Setenv("KB_MCP_TOKEN", "env-token")
+			if cfg.EffectiveMCPToken() != "env-token" {
+				t.Error("environment should override YAML")
+			}
+		}
+	}
+}
