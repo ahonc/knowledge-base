@@ -147,12 +147,15 @@ unit or updater separately.
 
 ### Access
 
-The default endpoint is `http://127.0.0.1:2137/mcp` inside the guest.
-For LAN access restrict TCP 2137 at the firewall to trusted clients first.
-MCP has no built-in authentication or TLS. Add `KB_HTTP_HOST=0.0.0.0`
-to `/etc/default/kb-mcp` inside the guest and run `systemctl restart kb-mcp`.
-Clients can then use `http://<guest-ip>:2137/mcp`. The updater checks
-loopback, so keep that interface reachable. The same file accepts
+New LXC installations listen on `0.0.0.0:2137` by default. Restrict TCP 2137
+to trusted clients before deployment. MCP has no built-in authentication or TLS.
+Connect to `http://<guest-ip>:2137/mcp` or `http://kb.local:2137/mcp` if
+the hostname resolves to the guest.
+
+To limit access to the guest, set `KB_HTTP_HOST=127.0.0.1` in
+`/etc/default/kb-mcp` and run `systemctl restart kb-mcp`. On older installations,
+set `KB_HTTP_HOST=0.0.0.0` there and restart to enable LAN access.
+The updater checks loopback, so keep that interface reachable. The same file accepts
 `KB_PERSONAL_EXTENSIONS=false` for core tools only.
 
 ## Setup
@@ -201,7 +204,7 @@ Environment variables:
 | Variable | Purpose | Default |
 | --- | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection URL | `postgres://$USER@localhost:5432/kb_mcp` |
-| `KB_HTTP_HOST` | HTTP listen address | all interfaces (native LXC sets loopback) |
+| `KB_HTTP_HOST` | HTTP listen address | all interfaces |
 | `KB_PATH` | markdown export root | `~/projects/claude` |
 | `KB_MCP_CONFIG` | explicit YAML config path | unset |
 | `KB_PERSONAL_EXTENSIONS` | register personal extension tools (`true`/`false`) | `true` |

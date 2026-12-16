@@ -86,5 +86,7 @@ systemctl enable kb-mcp.service
 /usr/local/bin/kb-update --local
 GUEST
 )" bash "$branch" "$origin"
-echo "CT $CTID ready. Local endpoint inside CT: http://127.0.0.1:2137/mcp"
+echo "CT $CTID ready. MCP listens on all interfaces (0.0.0.0:2137)."
+echo "MCP endpoint: http://$CT_HOSTNAME:2137/mcp (use the guest IP if the hostname does not resolve)"
+echo "MCP has no authentication. Restrict TCP 2137 to trusted clients."
 echo "Update with: pct exec $CTID -- /usr/local/bin/kb-update"
